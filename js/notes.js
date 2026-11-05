@@ -21,6 +21,7 @@ let notes = [];                  // Note[]
 let byId = new Map();
 let byVerse = new Map();         // "b:c:v" -> Note[]
 let gone = new Map();            // id -> deletedAt (지운 노트의 흔적)
+let deferred = new Map();        // 편집 중이라 받지 않고 미룬 원격 상태: id -> { note } | { dead: true, t }
 let listener = null;             // 로컬에서 노트가 바뀌면 부른다 (드라이브 동기화)
 
 const vkey = (b, c, v) => `${b}:${c}:${v}`;
@@ -101,6 +102,7 @@ export function initNotes(books) {
     notes = [];
   }
   gone = readGone();
+  deferred = new Map();
   for (const n of notes) if (!n.anchors) refresh(n);
   if (pruneStubs()) persist({ quiet: true });
   reindex();
@@ -156,12 +158,29 @@ export function versesWithNotes(b, c) {
   return out;
 }
 
+// 내용이 같은가 — updatedAt 을 올릴지 정한다. 색인·시각 필드는 보지 않는다.
+const CONTENT = ["date", "weekday", "service", "series", "seriesNo", "title", "titleRaw", "preacher", "body"];
+const sameContent = (a, b) =>
+  CONTENT.every((k) => (a[k] ?? "") === (b[k] ?? "")) &&
+  (a.tags || []).join("\n") === (b.tags || []).join("\n") &&
+  !!a.imported === !!b.imported;
+
 export function put(note) {
   if (!note.id) note.id = uid();
   refresh(note);
+  // 바뀐 것이 없으면 저장하지 않는다 — updatedAt 이 동기화의 승패 기준이라(§12.4),
+  // 열었다 닫기만 한 노트에 새 시각이 찍히면 다른 기기에서 고친 내용을 덮어쓴다.
+  // (입력 화면은 닫을 때마다 put 을 부른다 — 바뀌었는지는 여기서 한 번만 본다)
+  const old = byId.get(note.id);
+  if (old && sameContent(old, note)) {
+    note.updatedAt = old.updatedAt;
+    note.createdAt = old.createdAt;
+    return old;
+  }
   note.updatedAt = Date.now();
   if (!note.createdAt) note.createdAt = note.updatedAt;
   gone.delete(note.id);
+  deferred.delete(note.id);        // 실제로 고쳤다 — 이제 이쪽이 더 새것이다
   const i = notes.findIndex((x) => x.id === note.id);
   if (i >= 0) notes[i] = note; else notes.push(note);
   notes.sort(byNewest);
@@ -175,6 +194,7 @@ export function remove(id) {
   if (i < 0) return false;
   notes.splice(i, 1);
   gone.set(id, Date.now());
+  deferred.delete(id);
   reindex();
   persist();
   return true;
@@ -242,7 +262,15 @@ export function merge(incoming, { skip = null, imported = false, quiet = false }
     const mn = byId.get(id);
     const mine = later(mn && { note: mn, t: mn.updatedAt }, gone.has(id) ? { dead: true, t: gone.get(id) } : null);
     const their = theirs.get(id);
-    const win = id === skip && mine ? mine : later(mine, their);
+    if (id !== skip) deferred.delete(id);
+    if (id === skip && mine && their && later(mine, their) === their && !same(mine, their)) {
+      // 편집 중인 노트인데 원격이 더 새것이다 — 받지 않고 미뤄 둔다. 되올릴 일이 생기면
+      // 이쪽 옛 사본 대신 미룬 것을 싣는다(snapshot) — 드라이브의 새 내용이 옛것으로 덮이면 안 된다.
+      // 편집이 끝난 뒤 다음 합치기에서 받는다. 그 사이 실제로 고치면(put) 이쪽이 더 새것이 된다.
+      deferred.set(id, later(deferred.get(id), their));   // 파일이 둘이면 더 새것만 남긴다
+      continue;
+    }
+    const win = later(mine, their);
     if (!same(win, their)) r.behind = true;
     if (win === mine || same(win, mine)) {
       // 이쪽이 이겼다. 흔적과 노트가 둘 다 있던 id 라면 진 쪽을 치운다.
@@ -277,7 +305,14 @@ export function importNotes(arr, { imported = true, gone: incomingGone = {} } = 
 
 /** 내보내기·동기화 파일 — 노트와 흔적 */
 export function snapshot() {
-  return { app: "biblenote", version: 2, notes, gone: Object.fromEntries(gone) };
+  let out = notes, g = gone;
+  if (deferred.size) {
+    // 편집 중이라 미룬 원격 상태를 이쪽 옛 사본 대신 싣는다 (merge 참고)
+    out = notes.filter((n) => !deferred.has(n.id));
+    g = new Map(gone);
+    for (const [id, d] of deferred) { if (d.dead) g.set(id, d.t); else out.push(d.note); }
+  }
+  return { app: "biblenote", version: 2, notes: out, gone: Object.fromEntries(g) };
 }
 export function exportNotes() { return JSON.stringify(snapshot(), null, 2); }
 
