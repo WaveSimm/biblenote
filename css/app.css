@@ -99,8 +99,15 @@ body {
 .chip {
   border: 1px solid var(--line); background: var(--chip-bg); color: var(--fg);
   border-radius: 999px; padding: 6px 12px; font-size: 13px; font-weight: 600;
-  cursor: pointer;
+  cursor: pointer; white-space: nowrap;   /* 칩이 두 줄로 접히면 바가 높아진다 — 접지 않는다 */
 }
+/* 비교 모드: 칩이 둘이라 바가 좁다 — 아이콘 간격·여백을 줄여 자리를 만든다 (v5.21).
+   큰 글자 기기(뷰포트 ~340px)에서 '개역' 칩이 '개/역' 으로 접히며 바가 높아졌다 */
+body.compare #bottombar, body.interleave #bottombar { gap: 2px; padding-left: 8px; padding-right: 8px; }
+body.compare .iconbtn, body.interleave .iconbtn,
+body.compare #btnFind, body.interleave #btnFind { padding-left: 5px; padding-right: 5px; }
+body.compare #btnVBreak, body.interleave #btnVBreak { padding-left: 4px; padding-right: 4px; }
+body.compare .chip, body.interleave .chip { padding-left: 9px; padding-right: 9px; }
 .chip.on { background: var(--chip-on); color: var(--chip-on-fg); border-color: var(--chip-on); }
 
 .iconbtn {
