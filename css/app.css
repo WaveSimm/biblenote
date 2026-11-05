@@ -176,7 +176,10 @@ span.v sup {
   position: relative; cursor: pointer;
 }
 span.v sup::after { content: ""; position: absolute; inset: -12px -10px; }
-body.novnum span.v sup { display: none; }
+/* 절 번호 숨김은 이어쓰기일 때만 (v5.20) — 절마다 줄을 바꾼 상태에서는 번호가 없으면 어느 절인지 알 수 없다 */
+body.novnum:not(.vbreaks) span.v sup { display: none; }
+body.vbreaks #segVnum { opacity: .4; pointer-events: none; }
+.set-row small { color: var(--muted); font-size: .8em; margin-left: .3em; }
 /* 단락 제목 (개역개정 소제목) — 본문보다 살짝 작고 굵게, 설정으로 숨김 */
 span.hd {
   display: block; font-weight: 700; font-size: .88em; line-height: 1.4;
