@@ -239,18 +239,26 @@ span.v.flash { animation: flash 2s ease-out; border-radius: 4px; }
 /* 설치된 앱 버전 — 배포 반영 여부 확인용 */
 .ver { margin-left: auto; margin-right: 10px; font-size: 12px; font-weight: 400; color: var(--muted); }
 
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 6px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; }
+/* 책·장 단추는 누르기만 하면 되니 작게 — 66권이 첫 화면에 들어가게 (v5.23) */
 .grid button {
   border: 1px solid var(--line); background: none; color: var(--fg);
-  border-radius: 10px; padding: 9px 2px; font-size: 14px; cursor: pointer;
+  border-radius: 8px; padding: 6px 0; font-size: 13px; cursor: pointer;
 }
 .grid button.ot { border-left: 3px solid var(--ot); }
 .grid button.nt { border-left: 3px solid var(--nt); }
 .grid button.cur { background: var(--chip-on); color: var(--chip-on-fg); }
 
 .recent-row { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; }
-.recent-row.wrap { flex-wrap: wrap; }
 .recent-row:empty { display: none; }
+/* 최근 이동: 한 줄 4개 × 두 줄 (v5.23) */
+.hist-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 12px 0 8px; }
+.hist-grid:empty { display: none; }
+.hist-grid button {
+  border: 1px solid var(--line); background: var(--chip-bg); color: var(--fg);
+  border-radius: 999px; padding: 6px 2px; font-size: 12.5px; cursor: pointer;
+  min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: center;
+}
 .recent-row button {
   border: 1px solid var(--line); background: var(--chip-bg); color: var(--fg);
   border-radius: 999px; padding: 5px 11px; font-size: 13px; white-space: nowrap; cursor: pointer;
@@ -258,13 +266,17 @@ span.v.flash { animation: flash 2s ease-out; border-radius: 4px; }
 
 /* search */
 #searchForm, #findForm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#searchForm { flex-wrap: nowrap; }                       /* 입력창 + 이동 한 줄 (v5.23) */
+#searchInput { flex: 1 1 auto; min-width: 0; }
+#searchGo { flex: none; }
 #searchInput, #findInput {
   flex: 1 1 100%; font-size: 17px; padding: 11px 14px;
   border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--fg);
   outline: none;
 }
 #searchInput:focus, #findInput:focus { border-color: var(--accent); }
-#searchPreview { flex: 1; font-size: 13px; color: var(--accent); padding: 4px 2px; min-height: 1.2em; }
+#searchPreview { font-size: 13px; color: var(--accent); padding: 6px 2px 0; }
+#searchPreview[hidden] { display: none; }
 #searchGo, #findGo {
   border: none; background: var(--chip-on); color: var(--chip-on-fg);
   border-radius: 12px; padding: 8px 22px; font-size: 15px; font-weight: 600; cursor: pointer;
@@ -438,14 +450,6 @@ span.v.flash { animation: flash 2s ease-out; border-radius: 4px; }
   right: 12px; bottom: calc(var(--bottombar-h, 56px) + env(safe-area-inset-bottom) + 16px);
   box-shadow: 0 4px 16px rgba(0,0,0,.22);
 }
-
-/* 이동 시트의 노트 단추 */
-#searchNote {
-  border: 1px solid var(--line); background: var(--chip-bg); color: var(--fg);
-  border-radius: 12px; padding: 8px 18px; font-size: 15px; font-weight: 600;
-  cursor: pointer; font-family: inherit;
-}
-#searchNote:disabled { opacity: .3; }
 
 /* 넓은 화면에서는 나눠서 같이 본다 — 키보드가 화면을 먹지 않으므로 */
 @media (min-width: 820px) {

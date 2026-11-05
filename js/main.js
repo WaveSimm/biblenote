@@ -10,7 +10,7 @@ import { initVerseNotes, openVerseNotes, refreshVerseNotes } from "./versenotes.
 import { initNotesIO, paintUsage } from "./notesio.js";
 import { initDriveSync, paintDrive } from "./drivesync.js";
 
-const APP_VERSION = "v5.22"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
+const APP_VERSION = "v5.23"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
                              // ★ v50 까지는 정수, 이후 v5.01, v5.02 … 방식 (사용자 결정, 2026-09-03)
 const $ = (id) => document.getElementById(id);
 let TOP_OFFSET = 72; // 상단바 아래 본문 기준선(px) — syncBarMetrics()가 실제 바 높이로 갱신
@@ -372,7 +372,7 @@ function updateNavButtons() {
 function renderHistoryList() {
   const box = $("historyList");
   box.replaceChildren();
-  const items = hist.entries.map((e, i) => ({ e, i })).slice(-20).reverse();
+  const items = hist.entries.map((e, i) => ({ e, i })).slice(-8).reverse();   // 4개 × 두 줄
   for (const { e, i } of items) {
     const btn = document.createElement("button");
     btn.textContent = refLabel(e, { abbr: true });
@@ -382,19 +382,6 @@ function renderHistoryList() {
       closeAll();
     };
     box.append(btn);
-  }
-  clampRows(box, 2);
-}
-
-// 칩이 rows 줄을 넘으면 뒤쪽(오래된 것)을 걷어낸다 (v5.22). 자리는 시트가 보일 때만 잴 수
-// 있으므로 숨겨진 채 불리면 그대로 두고, 시트를 열 때 다시 그린다.
-function clampRows(box, rows) {
-  if (!box.offsetParent) return;
-  const tops = [];
-  for (const el of [...box.children]) {
-    const t = el.offsetTop;
-    if (!tops.includes(t)) tops.push(t);
-    if (tops.length > rows) el.remove();
   }
 }
 
@@ -712,7 +699,7 @@ function renderBookGrid() {
   grid.replaceChildren();
   $("chapGrid").hidden = true;
   grid.hidden = false;
-  $("sheetBooksTitle").textContent = "책 선택";
+  $("sheetBooksTitle").hidden = true;
   for (const bk of BOOKS) {
     const btn = document.createElement("button");
     btn.textContent = bk.abbr;
@@ -734,6 +721,7 @@ function renderBookGrid() {
 function renderChapGrid(b) {
   const meta = bookMeta(b);
   $("sheetBooksTitle").textContent = meta.ko + " — 장 선택";
+  $("sheetBooksTitle").hidden = false;
   $("bookGrid").hidden = true;
   const grid = $("chapGrid");
   grid.replaceChildren();
@@ -759,18 +747,9 @@ function wireSearch() {
   let parsed = null;
   input.addEventListener("input", () => {
     parsed = parseRef(input.value, BOOKS);
-    preview.textContent = parsed ? "→ " + refLabel(parsed) : " ";
+    preview.textContent = parsed ? "→ " + refLabel(parsed) : "";
+    preview.hidden = !parsed;
     go.disabled = !parsed;
-  });
-  $("searchNote").addEventListener("click", () => {
-    if (!parsed) return;
-    closeAll();
-    openNote({ ref: parsed, label: refLabel(parsed, { abbr: true }).replace(" ", "") });
-    input.value = "";
-    preview.innerHTML = "&nbsp;";
-    go.disabled = true;
-    $("searchNote").disabled = true;
-    parsed = null;
   });
   $("searchForm").addEventListener("submit", (e) => {
     e.preventDefault();
@@ -778,7 +757,7 @@ function wireSearch() {
     closeAll();
     jumpTo(parsed, { query: input.value.trim() });
     input.value = "";
-    preview.innerHTML = "&nbsp;";
+    preview.hidden = true;
     go.disabled = true;
     parsed = null;
   });
@@ -968,7 +947,7 @@ async function main() {
   $("btnBack").onclick = () => goHistory(-1);
   $("btnFwd").onclick = () => goHistory(1);
   $("loc").onclick = () => {
-    openSheet($("sheetSearch"));   // 보이는 상태에서 그려야 최근 이동 줄 수를 잴 수 있다
+    openSheet($("sheetSearch"));
     renderHistoryList();
     renderBookGrid();
   };

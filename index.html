@@ -70,14 +70,12 @@
   </div>
   <form id="searchForm" autocomplete="off">
     <input id="searchInput" type="text" placeholder="예: 요3:16, 창세기 1:1, 롬 8" inputmode="search">
-    <div id="searchPreview">&nbsp;</div>
     <button type="submit" id="searchGo">이동</button>
-    <button type="button" id="searchNote" disabled>노트</button>
   </form>
-  <div class="sheet-sub">최근 이동</div>
-  <div id="historyList" class="recent-row wrap"></div>
-  <div class="sheet-sub" id="sheetBooksTitle">책 선택</div>
+  <div id="searchPreview" hidden></div>
+  <div id="historyList" class="hist-grid"></div>
   <div id="recentBooks" class="recent-row"></div>
+  <div class="sheet-sub" id="sheetBooksTitle" hidden></div>
   <div id="bookGrid" class="grid"></div>
   <div id="chapGrid" class="grid" hidden></div>
 </div>
