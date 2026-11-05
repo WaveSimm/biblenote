@@ -186,6 +186,14 @@ p.ch span.hd:first-child { margin-top: .2em; }
 body.noheads span.hd { display: none; }
 /* 절 줄바꿈 모드: 설교·찾아보기용 — 절마다 새 줄에서 시작 */
 body.vbreaks span.v { display: block; }
+/* 절 단위 비교 (비교 + 절↵, v5.19): 창 하나에 절마다 A 줄(.va) 아래 B 줄(.vb).
+   B 는 조금 들여 쓰고 왼쪽에 가는 선 — 번호 없이도 "같은 절의 다른 번역" 으로 읽히게 */
+span.v > .va, span.v > .vb { display: block; }
+span.v > .vb {
+  margin: .15em 0 .55em; padding-left: .75em;
+  border-left: 2px solid var(--faint); font-size: .95em;
+}
+span.v > .vb.miss { color: var(--muted); }
 span.v.miss sup { opacity: .3; }
 span.v.flash { animation: flash 2s ease-out; border-radius: 4px; }
 @keyframes flash { 0% { background: color-mix(in srgb, var(--accent) 28%, transparent); } 100% { background: transparent; } }
@@ -447,10 +455,10 @@ span.v.flash { animation: flash 2s ease-out; border-radius: 4px; }
 /* 저장된 노트가 있는 절 — 첫 단어 색만 바꾼다.
    점·밑줄·아이콘을 쓰지 않는 이유: '장절 구분 없이 읽는다'는 철학을 깨지 않으려고.
    절 번호 숨김 모드에서도 그대로 동작한다. */
-span.v.noted > .vh { color: var(--noted); }
+span.v.noted .vh { color: var(--noted); }
 span.v.noted { cursor: pointer; }
 /* 작성 중인 노트는 저장된 것보다 진하게 (설계문서 §7.4) */
-span.v.draft > .vh { color: var(--accent); font-weight: 600; }
+span.v.draft .vh { color: var(--accent); font-weight: 600; }
 
 /* 절 노트 시트 */
 #verseNotes { max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; }

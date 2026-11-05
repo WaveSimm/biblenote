@@ -10,7 +10,7 @@ import { initVerseNotes, openVerseNotes, refreshVerseNotes } from "./versenotes.
 import { initNotesIO, paintUsage } from "./notesio.js";
 import { initDriveSync, paintDrive } from "./drivesync.js";
 
-const APP_VERSION = "v5.17"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
+const APP_VERSION = "v5.19"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
                              // ★ v50 까지는 정수, 이후 v5.01, v5.02 … 방식 (사용자 결정, 2026-09-03)
 const $ = (id) => document.getElementById(id);
 let TOP_OFFSET = 72; // 상단바 아래 본문 기준선(px) — syncBarMetrics()가 실제 바 높이로 갱신
@@ -26,6 +26,7 @@ class Pane {
     this.root = rootEl;
     this.content = rootEl.querySelector(".content");
     this.version = version;
+    this.pair = null;        // 절 단위 비교: 함께 그릴 두 번째 번역본 (compare + vbreak 일 때만)
     this.loaded = [];        // 연속 로드된 책 번호
     this.busy = false;
     this.suppressUntil = 0;
@@ -59,7 +60,9 @@ class Pane {
   }
 
   async buildBook(b) {
-    const data = await getBook(this.version, b);
+    // 절 단위 비교(pair)면 두 번역본을 같이 받아 절마다 A·B 를 번갈아 그린다.
+    // 장·절 수가 다를 수 있어(합절 등) 긴 쪽을 기준으로 돌고, 없는 절은 빈 칸으로 둔다.
+    const [data, data2] = await Promise.all([getBook(this.version, b), this.pair ? getBook(this.pair, b) : null]);
     const meta = bookMeta(b);
     const sec = document.createElement("section");
     sec.className = "book";
@@ -69,13 +72,18 @@ class Pane {
     const lang = versionMeta(this.version).lang;
     h.textContent = lang === "en" ? meta.en : meta.ko;
     sec.append(h);
-    data.chapters.forEach((verses, ci) => {
+    const nch = Math.max(data.chapters.length, data2 ? data2.chapters.length : 0);
+    for (let ci = 0; ci < nch; ci++) {
+      const verses = data.chapters[ci] || [];
+      const verses2 = data2 ? (data2.chapters[ci] || []) : null;
       const p = document.createElement("p");
       const cn = ci + 1;
       p.className = "ch" + (cn >= 100 ? " c3" : cn >= 10 ? " c2" : "");
       p.dataset.b = b;
       p.dataset.c = cn;
-      verses.forEach((t, vi) => {
+      const nv = Math.max(verses.length, verses2 ? verses2.length : 0);
+      for (let vi = 0; vi < nv; vi++) {
+        const t = vi < verses.length ? verses[vi] : null;
         // 단락 제목(한글: 개역개정, 영문: BSB 소제목) — 항상 그려 두고 설정(noheads)으로 숨긴다.
         // 조판 토글에 재렌더가 필요 없도록.
         const hd = headingAt(b, cn, vi + 1, lang);
@@ -98,11 +106,23 @@ class Pane {
         const head = document.createElement("span");
         head.className = "vh";
         head.append(sup, document.createTextNode(text.slice(0, cut)));
-        s.append(head, document.createTextNode(text.slice(cut)));
+        if (verses2) {
+          // 절 단위 비교: A 줄(.va, 번호 포함) 아래 B 줄(.vb). 절 번호는 A 에만 — 같은 절이다.
+          const va = document.createElement("span");
+          va.className = "va";
+          va.append(head, document.createTextNode(text.slice(cut)));
+          const t2 = vi < verses2.length ? verses2[vi] : null;
+          const vb = document.createElement("span");
+          vb.className = "vb" + (t2 == null ? " miss" : "");
+          vb.textContent = t2 == null ? "—" : t2;
+          s.append(va, vb);
+        } else {
+          s.append(head, document.createTextNode(text.slice(cut)));
+        }
         p.append(s);
-      });
+      }
       sec.append(p);
-    });
+    }
     return sec;
   }
 
@@ -140,6 +160,15 @@ class Pane {
   async setVersion(code) {
     const anchor = (this === active && this.topRef()) || curRef;
     this.version = code;
+    this.loaded = [];
+    this.content.replaceChildren();
+    await this.jump(anchor.b, anchor.c, anchor.v);
+  }
+
+  /** 절 단위 비교의 짝 번역본을 바꾼다 (null 이면 혼자). 본문을 다시 그린다. */
+  async setPair(code) {
+    const anchor = (this === active && this.topRef()) || curRef;
+    this.pair = code;
     this.loaded = [];
     this.content.replaceChildren();
     await this.jump(anchor.b, anchor.c, anchor.v);
@@ -250,7 +279,7 @@ async function jumpTo(ref, opts = {}) {
   if (opts.push !== false) pushHistory(to, curRef);
   curRef = to;
   await paneA.jump(to.b, to.c, to.v, { flash: true });
-  if (settings.mode === "compare") await paneB.jump(to.b, to.c, to.v, { flash: true });
+  if (settings.mode === "compare" && !interleaved()) await paneB.jump(to.b, to.c, to.v, { flash: true });
   updateLoc(curRef);
   addRecentBook(to.b);
   schedSavePos();
@@ -638,6 +667,7 @@ function openVerPop(slot, anchor) {
       closeAll();
       try {
         if (slot === "A") { settings.verA = code; await paneA.setVersion(code); }
+        else if (interleaved()) { settings.verB = code; await paneA.setPair(code); }
         else { settings.verB = code; await paneB.setVersion(code); }
       } catch (err) { console.error(err); }
       saveSettings(settings);
@@ -806,15 +836,23 @@ function wireSettings() {
   function done() { saveSettings(settings); applySettings(); refitToCurrent(); }
 }
 
-/* ---- 비교 모드 ---- */
-async function setCompare(on) {
-  settings.mode = on ? "compare" : "single";
-  saveSettings(settings);
-  document.body.classList.toggle("compare", on);
-  $("paneB").hidden = !on;
-  $("chipB").hidden = !on;
-  $("btnCompare").classList.toggle("on", on);
-  if (on) {
+/* ---- 비교 모드 ----
+   두 번역본을 보는 방법은 둘이다 (v5.19) —
+   · 이어쓰기(절 구분 없음): 창 둘을 상하(세로 화면)·좌우(가로 화면)로 나누고 스크롤을 맞춘다
+   · 절 구분(절↵): 창 하나에 절마다 A 줄 아래 B 줄 — 같은 절을 눈을 옮기지 않고 견준다
+   어느 쪽인지는 비교 토글과 절↵ 토글의 조합으로 정해지고, 바뀔 때마다 applyLayout 이 맞춘다. */
+const interleaved = () => settings.mode === "compare" && settings.vbreak;
+
+async function applyLayout() {
+  const on = settings.mode === "compare";
+  const il = interleaved();
+  document.body.classList.toggle("compare", on && !il);
+  document.body.classList.toggle("interleave", il);
+  $("paneB").hidden = !on || il;
+  if (il) active = paneA;                      // 숨은 창이 기준이 되면 안 된다
+  const pair = il ? settings.verB : null;
+  if (paneA.pair !== pair) await paneA.setPair(pair);
+  if (on && !il) {
     if (!paneB.loaded.length || paneB.version !== settings.verB) {
       paneB.version = settings.verB;
       paneB.loaded = [];
@@ -825,6 +863,14 @@ async function setCompare(on) {
   // 레이아웃 변경 후 pane A 위치 재조정
   syncBarMetrics();
   paneA.scrollToVerse(curRef.b, curRef.c, curRef.v);
+}
+
+async function setCompare(on) {
+  settings.mode = on ? "compare" : "single";
+  saveSettings(settings);
+  $("chipB").hidden = !on;
+  $("btnCompare").classList.toggle("on", on);
+  await applyLayout();
 }
 
 /* ================= 초기화 ================= */
@@ -899,11 +945,12 @@ async function main() {
   $("chipA").onclick = (e) => openVerPop("A", e.currentTarget);
   $("chipB").onclick = (e) => openVerPop("B", e.currentTarget);
   $("btnCompare").onclick = () => setCompare(settings.mode !== "compare");
-  $("btnVBreak").onclick = () => {
+  $("btnVBreak").onclick = async () => {
     settings.vbreak = !settings.vbreak;
     saveSettings(settings);
     applySettings();
-    refitToCurrent();
+    if (settings.mode === "compare") await applyLayout();   // 상하·좌우 ⇄ 절 단위
+    else refitToCurrent();
   };
   $("btnBack").onclick = () => goHistory(-1);
   $("btnFwd").onclick = () => goHistory(1);
