@@ -10,7 +10,7 @@ import { initVerseNotes, openVerseNotes, refreshVerseNotes } from "./versenotes.
 import { initNotesIO, paintUsage } from "./notesio.js";
 import { initDriveSync, paintDrive } from "./drivesync.js";
 
-const APP_VERSION = "v5.21"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
+const APP_VERSION = "v5.22"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
                              // ★ v50 까지는 정수, 이후 v5.01, v5.02 … 방식 (사용자 결정, 2026-09-03)
 const $ = (id) => document.getElementById(id);
 let TOP_OFFSET = 72; // 상단바 아래 본문 기준선(px) — syncBarMetrics()가 실제 바 높이로 갱신
@@ -382,6 +382,19 @@ function renderHistoryList() {
       closeAll();
     };
     box.append(btn);
+  }
+  clampRows(box, 2);
+}
+
+// 칩이 rows 줄을 넘으면 뒤쪽(오래된 것)을 걷어낸다 (v5.22). 자리는 시트가 보일 때만 잴 수
+// 있으므로 숨겨진 채 불리면 그대로 두고, 시트를 열 때 다시 그린다.
+function clampRows(box, rows) {
+  if (!box.offsetParent) return;
+  const tops = [];
+  for (const el of [...box.children]) {
+    const t = el.offsetTop;
+    if (!tops.includes(t)) tops.push(t);
+    if (tops.length > rows) el.remove();
   }
 }
 
@@ -955,9 +968,9 @@ async function main() {
   $("btnBack").onclick = () => goHistory(-1);
   $("btnFwd").onclick = () => goHistory(1);
   $("loc").onclick = () => {
+    openSheet($("sheetSearch"));   // 보이는 상태에서 그려야 최근 이동 줄 수를 잴 수 있다
     renderHistoryList();
     renderBookGrid();
-    openSheet($("sheetSearch"));
   };
   $("btnPrevCh").onclick = () => stepChapter(-1);
   $("btnNextCh").onclick = () => stepChapter(1);
