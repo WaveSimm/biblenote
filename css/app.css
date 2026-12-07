@@ -227,6 +227,13 @@ span.v.flash { animation: flash 2s ease-out; border-radius: 4px; }
   pointer-events: none;                 /* 아래 단추를 가리지 않는다 */
 }
 #toast[hidden] { display: none; }
+/* 단추 달린 토스트 (지운 노트 [되돌리기]) — 이때만 눌린다 */
+#toast.has-act { pointer-events: auto; display: flex; align-items: center; gap: 14px; padding: 6px 6px 6px 18px; }
+#toast.has-act[hidden] { display: none; }
+#toast button {
+  font: inherit; font-weight: 700; color: #ffd479; background: transparent;
+  border: 0; padding: 8px 12px; border-radius: 999px; cursor: pointer;
+}
 .sheet {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 90;
   background: var(--sheet-bg); border-radius: 18px 18px 0 0;

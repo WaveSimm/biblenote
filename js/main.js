@@ -4,13 +4,14 @@ import { loadSettings, saveSettings, loadHistory, saveHistory } from "./store.js
 import { renderOffline } from "./offline.js";
 import { initFind, openFind } from "./search.js";
 import * as Notes from "./notes.js";
-import { initNoteEdit, openNote, isEditing, resumeNote, editingId } from "./noteedit.js";
+import { initNoteEdit, openNote, isEditing, resumeNote, editingId, flushNote } from "./noteedit.js";
 import { onSwipe } from "./swipe.js";
 import { initVerseNotes, openVerseNotes, refreshVerseNotes } from "./versenotes.js";
-import { initNotesIO, paintUsage } from "./notesio.js";
+import { initNotesIO, paintUsage, paintBackups } from "./notesio.js";
 import { initDriveSync, paintDrive } from "./drivesync.js";
+import { initBackup, schedule as scheduleBackup } from "./backup.js";
 
-const APP_VERSION = "v5.23"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
+const APP_VERSION = "v5.24"; // ★ 배포할 때 sw.js 의 VER 과 함께 올린다 (설정 시트 오른쪽 위에 보인다)
                              // ★ v50 까지는 정수, 이후 v5.01, v5.02 … 방식 (사용자 결정, 2026-09-03)
 const $ = (id) => document.getElementById(id);
 let TOP_OFFSET = 72; // 상단바 아래 본문 기준선(px) — syncBarMetrics()가 실제 바 높이로 갱신
@@ -19,6 +20,7 @@ let settings, hist;
 let paneA, paneB, active;
 let curRef = { b: 1, c: 1, v: 1 };
 let savePosTimer = null;
+let reloadPending = false;   // 새 버전이 왔지만 노트를 쓰는 중이라 미룬 새로고침
 
 /* ================= Pane ================= */
 class Pane {
@@ -509,9 +511,17 @@ function closeAll() {
 /* ================= 잠깐 뜨는 알림 ================= */
 
 let toastTimer = null;
-function toast(msg, ms = 2000) {
+// action: { label, fn } — 토스트 안에 단추 하나 (예: 지운 노트 [되돌리기])
+function toast(msg, ms = 2000, action = null) {
   const t = $("toast");
   t.textContent = msg;
+  t.classList.toggle("has-act", !!action);
+  if (action) {
+    const b = document.createElement("button");
+    b.textContent = action.label;
+    b.onclick = () => { t.hidden = true; clearTimeout(toastTimer); action.fn(); };
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, ms);
@@ -882,7 +892,13 @@ async function main() {
     onPick: (ref) => { closeAll(); jumpTo(ref); },
     onOpenNote: (id) => { closeAll(); openNote({ id }); },
   });
+  // 저장에 실패하면 반드시 보인다 — 조용히 실패하면 쓴 노트를 잃는다
+  Notes.onPersistError((msg) => toast(msg, 8000));
   Notes.initNotes(BOOKS);
+  if (Notes.loadError()) toast(Notes.loadError(), 8000);
+  // 날짜별 자동 백업 (이 기기 안, 14일치) — 저장될 때마다 3초 모아서 오늘 칸을 갱신
+  initBackup(() => Notes.exportNotes());
+  Notes.onPersisted(scheduleBackup);
   // v36 이전에 노트 아이콘만 눌러도 저장되던 껍데기를 한 번 걷어낸다.
   // 조용히 지우면 "내 노트가 없어졌나" 싶으니 한 번은 알린다.
   if (Notes.prunedStubs()) toast(`빈 노트 ${Notes.prunedStubs()}개를 정리했습니다`, 3000);
@@ -890,6 +906,9 @@ async function main() {
     jumpBible: (ref) => jumpTo(ref, { push: false }),
     markDraft,
     onSaved: refreshNoted,
+    onDeleted: (undo) => toast("노트를 지웠습니다", 7000, { label: "되돌리기", fn: undo }),
+    // 닫힐 때 뒤로가기 지킴목이 히스토리를 움직이므로, 그 자리에서 reload 하면 묻힌다 — 한 박자 뒤에
+    onClosed: () => { if (reloadPending) setTimeout(() => location.reload(), 300); },
     openNoteList: () => { openSheet($("sheetFind")); openFind(active.version, { tab: "note" }); },
   });
   initVerseNotes({
@@ -907,6 +926,16 @@ async function main() {
   });
   // 토큰이 만료돼 못 올린 변경이 남아 있으면 한 번 알린다 (구글 창은 누를 때만 뜰 수 있다)
   if (drive.needsTap) toast("올리지 못한 노트 변경이 있습니다 — 설정 Aa 에서 [동기화]", 4000);
+  // 드라이브 백업이 오래 멈춰 있으면 알린다 — 토큰이 한 시간이라 누르지 않으면 맞추지 않는다.
+  // (v5.23 까지는 한 달 가까이 멈춰 있어도 아무 표시가 없었다)
+  else if (drive.staleDays >= 3) toast(`드라이브 백업이 ${drive.staleDays}일 전이 마지막입니다 — 설정 Aa 에서 [동기화]`, 5000);
+
+  // 다른 창(설치한 앱과 브라우저 탭 등)이 노트를 바꾸면 이 창도 받아들인다.
+  // 받지 않으면 이 창이 다음에 저장할 때 그 노트를 옛 상태로 덮어쓴다 (notes.js absorbDisk).
+  addEventListener("storage", (e) => {
+    if (e.key !== null && !e.key.startsWith("biblenote.notes")) return;
+    if (Notes.reloadFromDisk()) { remarkAllNoted(); paintUsage(); }
+  });
 
   // 화면 꺼짐 방지 — 성경을 펴 둔 동안은 책처럼 화면이 살아 있어야 한다.
   // 잠금은 화면을 벗어나면 시스템이 자동 해제하므로, 돌아올 때마다 다시 건다.
@@ -961,7 +990,7 @@ async function main() {
     const ref = active.topRef() || curRef;
     openNote({ ref, label: refLabel(ref, { abbr: true }).replace(" ", "") });
   };
-  $("btnSettings").onclick = () => { syncSegs(); openSheet($("sheetSettings")); renderOffline(); paintUsage(); paintDrive(); };
+  $("btnSettings").onclick = () => { syncSegs(); openSheet($("sheetSettings")); renderOffline(); paintUsage(); paintDrive(); paintBackups(); };
   $("backdrop").onclick = closeAll;
   // 닫기 단추가 어떤 이유로든 안 눌릴 때를 대비한 탈출구
   addEventListener("keydown", (e) => { if (e.key === "Escape") closeAll(); });
@@ -991,6 +1020,9 @@ async function main() {
     navigator.serviceWorker.addEventListener("controllerchange", () => {
       if (!hadController || reloading) return;   // 최초 설치 때는 새로고침하지 않는다
       reloading = true;
+      flushNote();
+      // 노트를 쓰는 중이면 닫을 때까지 미룬다 — 쓰는 도중에 화면이 새로 고쳐지면 안 된다
+      if (isEditing()) { reloadPending = true; return; }
       location.reload();
     });
     navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })

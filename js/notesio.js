@@ -7,6 +7,7 @@
 // 알아본다. 파일에 id 가 있으면 그것을 쓴다.
 
 import * as Notes from "./notes.js";
+import * as Backup from "./backup.js";
 
 const $ = (id) => document.getElementById(id);
 let hooks = {};        // { onImported }
@@ -100,8 +101,36 @@ export function paintUsage() {
     : "아직 노트가 없습니다";
 }
 
+// 이 기기의 날짜별 자동 백업 — 고르고 [내려받기] 하면 내보내기와 같은 파일이 된다.
+// 되살릴 때는 그 파일을 열어 보거나 가져오기로 넣는다.
+export async function paintBackups() {
+  const sel = $("bkList");
+  if (!sel) return;
+  try {
+    const list = await Backup.list();
+    sel.replaceChildren(new Option(list.length ? "자동 백업 (이 기기)" : "자동 백업 없음", ""),
+      ...list.map((b) => new Option(`${b.day} · ${b.count}개 · ${new Date(b.at).toTimeString().slice(0, 5)}`, b.day)));
+  } catch {
+    sel.replaceChildren(new Option("자동 백업을 쓸 수 없는 브라우저", ""));
+  }
+}
+
+async function saveBackup() {
+  const day = $("bkList").value;
+  if (!day) return bad("내려받을 날짜를 고르세요");
+  const json = await Backup.get(day).catch(() => null);
+  if (!json) return bad("그날 백업을 읽지 못했습니다");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+  a.download = `biblenote-backup-${day}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  ok(`${day} 백업을 내려받았습니다`);
+}
+
 export function initNotesIO(h) {
   hooks = h || {};
+  $("bkSave").onclick = saveBackup;
   $("ioImport").onchange = (e) => { importFile(e.target.files[0]); e.target.value = ""; };
   $("ioExport").onclick = exportFile;
   paintUsage();

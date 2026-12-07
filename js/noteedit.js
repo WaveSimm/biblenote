@@ -13,7 +13,7 @@ import { onSwipe } from "./swipe.js";
 const $ = (id) => document.getElementById(id);
 const WD = ["일", "월", "화", "수", "목", "금", "토"];
 
-let hooks = {};          // { jumpBible, markDraft, showBible, showNote }
+let hooks = {};          // { jumpBible, markDraft, onSaved, openNoteList, onDeleted, onClosed }
 let note = null;         // 지금 편집 중인 노트
 let anchors = [];
 let seedBody = "";      // 새 노트에 미리 넣어 준 본문 라벨 (사용자가 쓴 것이 아니다)
@@ -61,6 +61,25 @@ function schedSave() {
   saveTimer = setTimeout(save, 700);
 }
 
+/** 기다리지 않고 지금 저장한다 — 앱을 내릴 때·새 버전으로 바꾸기 전에 */
+export function flushNote() {
+  clearTimeout(saveTimer);
+  if (note) save();
+}
+
+// 지운 노트를 되돌릴 기회를 준다 (토스트의 [되돌리기]). 지운 사본을 그대로 다시 넣는다 —
+// 시각은 새로 찍혀 흔적(지움)보다 나중이 되므로 다른 기기에서도 되살아난다.
+function offerUndo(saved) {
+  if (!hooks.onDeleted) return;
+  const copy = { ...saved };
+  hooks.onDeleted(() => {
+    if (note && note.id === copy.id) { note = { ...copy }; fill(note); paint(); }
+    const back = Notes.put({ ...copy });
+    if (note && note.id === copy.id) anchors = back.anchors;
+    if (hooks.onSaved) hooks.onSaved(back.anchors || []);
+  });
+}
+
 // 사용자가 실제로 쓴 것이 있는가.
 //
 // 새 노트에는 본문 라벨('창1:1 ')을 미리 넣어 준다. 예전에는 이것을 내용으로
@@ -92,6 +111,7 @@ function save() {
       Notes.remove(note.id);
       anchors = [];
       if (hooks.onSaved) hooks.onSaved(gone);
+      offerUndo(saved);   // 전체 선택 후 지우기를 실수로 한 것일 수 있다
     }
     return;
   }
@@ -132,17 +152,25 @@ export function initNoteEdit(h) {
   // 오른쪽으로 쓸면 성경으로 — 버튼과 같은 동작. 설계의 '스와이프 보류'를 푼 것.
   // 분할 화면에선 둘 다 보이므로 무의미하다.
   onSwipe($("noteView"), { right: () => toBible(), enabled: () => !isSplit() });
+  // 앱을 내리거나(화면 꺼짐·앱 전환) 페이지가 내려갈 때는 0.7초를 기다리지 않고 바로 저장한다.
+  // 안드로이드는 뒤로 간 앱을 언제든 정리할 수 있다.
+  addEventListener("pagehide", flushNote);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushNote();
+  });
   // 노트를 쓰다가 지난 노트를 찾아볼 수 있게 — 시트가 이 화면 위로 열린다
   $("noteFind").onclick = () => { save(); hooks.openNoteList && hooks.openNoteList(); };
   $("noteReturn").onclick = toNote;
   $("noteDel").onclick = () => {
     if (!note) return;
+    clearTimeout(saveTimer);
     const saved = note.id && Notes.get(note.id);
     const gone = (saved && saved.anchors) || anchors;
     if (saved) Notes.remove(note.id);
     note = null;
     if (hooks.onSaved) hooks.onSaved(gone);
     closeNote();
+    if (saved) offerUndo(saved);       // 확인 창 대신 되돌리기 — 예배 중에 잘못 누를 수 있다
   };
 }
 
@@ -159,11 +187,7 @@ export function openNote({ id = null, ref = null, label = "" } = {}) {
     };
   }
   seedBody = id ? "" : (note.body || "");
-  $("noteText").value = note.body || "";
-  $("noteTitle").value = note.title || "";
-  $("notePreacherIn").value = note.preacher || "";
-  $("noteTags").value = (note.tags || []).join(", ");
-  $("noteDate").textContent = `${note.date} (${note.weekday})`;
+  fill(note);
   fillPreachers();
 
   $("noteView").hidden = false;
@@ -178,7 +202,16 @@ export function openNote({ id = null, ref = null, label = "" } = {}) {
   ta.setSelectionRange(ta.value.length, ta.value.length);
 }
 
+function fill(n) {
+  $("noteText").value = n.body || "";
+  $("noteTitle").value = n.title || "";
+  $("notePreacherIn").value = n.preacher || "";
+  $("noteTags").value = (n.tags || []).join(", ");
+  $("noteDate").textContent = `${n.date} (${n.weekday})`;
+}
+
 export function closeNote() {
+  clearTimeout(saveTimer);
   save();
   note = null;
   $("noteView").hidden = true;
@@ -187,6 +220,7 @@ export function closeNote() {
   document.body.classList.remove("noting");
   if (hooks.markDraft) hooks.markDraft([]);
   if (hooks.showBible) hooks.showBible();
+  if (hooks.onClosed) hooks.onClosed();
 }
 
 export const isEditing = () => !!note;

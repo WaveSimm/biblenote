@@ -23,6 +23,11 @@ let byVerse = new Map();         // "b:c:v" -> Note[]
 let gone = new Map();            // id -> deletedAt (지운 노트의 흔적)
 let deferred = new Map();        // 편집 중이라 받지 않고 미룬 원격 상태: id -> { note } | { dead: true, t }
 let listener = null;             // 로컬에서 노트가 바뀌면 부른다 (드라이브 동기화)
+let persisted = [];              // 저장소에 쓸 때마다 부른다 (자동 백업) — 합치기로 쓴 것도 포함
+let onError = null;              // 저장 실패를 화면에 알린다
+let lastDisk = null;             // [노트 문자열, 흔적 문자열] — 마지막으로 읽거나 쓴 저장소 내용
+let loadProblem = "";            // 시작할 때 저장소를 읽지 못했으면 그 사연
+let blocked = false;             // 읽지 못한 원본을 보존하지 못했다 — 덮어쓰지 않는다
 
 const vkey = (b, c, v) => `${b}:${c}:${v}`;
 const uid = () => "n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -95,18 +100,41 @@ function pruneStubs() {
 
 export function initNotes(books) {
   buildNoteRefs(books);
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || "[]");
-    notes = Array.isArray(raw) ? raw : [];
-  } catch {
+  lastDisk = null;
+  loadProblem = "";
+  blocked = false;
+  const text = localStorage.getItem(KEY);
+  let raw = null;
+  try { raw = JSON.parse(text || "[]"); } catch { raw = null; }
+  if (Array.isArray(raw)) {
+    notes = raw.filter((n) => n && typeof n === "object" && n.id);
+  } else {
+    // 읽지 못했다. 빈 목록으로 시작해 저장하면 원본을 덮어써 노트를 전부 잃는다 —
+    // 원본을 옆 칸에 떠 두고, 그마저 못 하면 이번 실행에서는 아예 쓰지 않는다.
     notes = [];
+    loadProblem = "저장된 노트를 읽지 못했습니다";
+    try {
+      localStorage.setItem(`${KEY}.unreadable.${Date.now()}`, text);
+      loadProblem += " — 원본은 따로 보관했습니다";
+    } catch {
+      blocked = true;
+      loadProblem += " — 원본을 지키려고 이번에는 저장하지 않습니다";
+    }
   }
   gone = readGone();
   deferred = new Map();
   for (const n of notes) if (!n.anchors) refresh(n);
   if (pruneStubs()) persist({ quiet: true });
   reindex();
+  lastDisk = readDisk();
   return notes.length;
+}
+
+/** 시작할 때 저장소를 읽지 못했으면 그 사연 (없으면 "") */
+export const loadError = () => loadProblem;
+
+function readDisk() {
+  try { return [localStorage.getItem(KEY), localStorage.getItem(GONE_KEY)]; } catch { return null; }
 }
 
 function readGone() {
@@ -118,17 +146,47 @@ function readGone() {
   }
 }
 
-function persist({ quiet = false } = {}) {
+// 다른 창(설치한 앱 + 브라우저 탭, PC 의 탭 둘)이 그 사이 저장소에 쓴 것을 먼저 받아들인다.
+// 저장은 메모리의 노트 전체를 통째로 쓰므로, 이걸 안 하면 한 창이 다른 창의 노트를 지운다.
+// 마지막으로 읽거나 쓴 내용과 같으면 아무것도 하지 않는다 (보통은 여기서 끝난다).
+function absorbDisk() {
+  const now = readDisk();
+  if (!now || !lastDisk || (now[0] === lastDisk[0] && now[1] === lastDisk[1])) return false;
+  lastDisk = now;
+  let arr, g;
   try {
-    localStorage.setItem(KEY, JSON.stringify(notes));
-    localStorage.setItem(GONE_KEY, JSON.stringify(Object.fromEntries(gone)));
-    if (!quiet && listener) listener();
-    return true;
+    arr = JSON.parse(now[0] || "[]");
+    g = JSON.parse(now[1] || "{}");
+  } catch { return false; }
+  if (!Array.isArray(arr)) return false;
+  const r = mergeIn({ notes: arr.filter((n) => n && n.id), gone: g || {} });
+  if (r.added || r.updated || r.removed) { notes.sort(byNewest); reindex(); }
+  return !!(r.added || r.updated || r.removed || r.goneChanged);
+}
+
+/** 다른 창이 저장소를 바꿨을 때 (storage 이벤트) — 바뀐 것이 있으면 true */
+export function reloadFromDisk() { return absorbDisk(); }
+
+function persist({ quiet = false } = {}) {
+  if (blocked) {
+    if (onError) onError(loadProblem);
+    return false;
+  }
+  try {
+    absorbDisk();
+    const s = JSON.stringify(notes), g = JSON.stringify(Object.fromEntries(gone));
+    localStorage.setItem(KEY, s);
+    localStorage.setItem(GONE_KEY, g);
+    lastDisk = [s, g];
   } catch (e) {
     // 한도를 넘었거나 사생활 모드 — 조용히 실패하면 안 되는 유일한 곳이다
     console.error("노트 저장 실패", e);
+    if (onError) onError("노트를 저장하지 못했습니다 — " + (e && e.name === "QuotaExceededError" ? "저장 공간이 꽉 찼습니다" : (e.message || e)));
     return false;
   }
+  if (!quiet && listener) listener();
+  for (const fn of persisted) { try { fn(); } catch (e) { console.error(e); } }
+  return true;
 }
 
 /** 본문 텍스트에서 앵커를 다시 계산해 노트에 채운다 */
@@ -177,23 +235,30 @@ export function put(note) {
     note.createdAt = old.createdAt;
     return old;
   }
-  note.updatedAt = Date.now();
+  // 시각은 그 노트의 이전 시각·흔적보다 반드시 커야 한다 — 같은 밀리초에 두 번 저장되면
+  // 합치기에서 비겨 '이쪽' 이 이기므로, 고친 것이 다른 창의 옛 사본에 질 수 있다.
+  note.updatedAt = Math.max(Date.now(), (old?.updatedAt || 0) + 1, (gone.get(note.id) || 0) + 1);
   if (!note.createdAt) note.createdAt = note.updatedAt;
   gone.delete(note.id);
   deferred.delete(note.id);        // 실제로 고쳤다 — 이제 이쪽이 더 새것이다
+  // 사본을 넣는다. 부른 쪽(입력 화면)은 이 객체를 계속 고쳐 쓴다 — 같은 객체를
+  // 넣으면 저장소 쪽도 함께 바뀌어 다음 put 의 sameContent 가 늘 참이 되고,
+  // 첫 자동 저장 뒤의 입력은 localStorage 에 영영 쓰이지 않는다 (v5.18~v5.23 버그).
+  const saved = { ...note };
   const i = notes.findIndex((x) => x.id === note.id);
-  if (i >= 0) notes[i] = note; else notes.push(note);
+  if (i >= 0) notes[i] = saved; else notes.push(saved);
   notes.sort(byNewest);
   reindex();
   persist();
-  return note;
+  return saved;
 }
 
 export function remove(id) {
   const i = notes.findIndex((x) => x.id === id);
   if (i < 0) return false;
+  const t = Math.max(Date.now(), (notes[i].updatedAt || 0) + 1);   // 지움이 마지막 고침보다 나중이게
   notes.splice(i, 1);
-  gone.set(id, Date.now());
+  gone.set(id, t);
   deferred.delete(id);
   reindex();
   persist();
@@ -245,6 +310,18 @@ const same = (x, y) => !!x && !!y && x.t === y.t && !!x.dead === !!y.dead;
  *   behind = 합친 결과가 들어온 것과 다르다 — 저쪽(드라이브)에 다시 올려야 한다
  */
 export function merge(incoming, { skip = null, imported = false, quiet = false } = {}) {
+  const r = mergeIn(incoming, { skip, imported });
+  if (r.added || r.updated || r.removed) {
+    notes.sort(byNewest);
+    reindex();
+  }
+  if (r.added || r.updated || r.removed || r.goneChanged) persist({ quiet });
+  delete r.goneChanged;
+  return r;
+}
+
+// 합치기 본체 — 메모리만 바꾼다 (정렬·색인·저장은 부른 쪽이)
+function mergeIn(incoming, { skip = null, imported = false } = {}) {
   const now = Date.now();
   const theirs = new Map();
   for (const raw of incoming.notes || []) {
@@ -290,11 +367,7 @@ export function merge(incoming, { skip = null, imported = false, quiet = false }
     }
   }
 
-  if (r.added || r.updated || r.removed) {
-    notes.sort(byNewest);
-    reindex();
-  }
-  if (r.added || r.updated || r.removed || goneChanged) persist({ quiet });
+  r.goneChanged = goneChanged;
   return r;
 }
 
@@ -318,6 +391,10 @@ export function exportNotes() { return JSON.stringify(snapshot(), null, 2); }
 
 /** 로컬에서 노트가 바뀔 때마다 부를 함수 하나 (드라이브 동기화가 등록한다) */
 export function onLocalChange(fn) { listener = fn; }
+/** 저장소에 쓸 때마다 (합치기 포함) — 자동 백업이 등록한다 */
+export function onPersisted(fn) { persisted.push(fn); }
+/** 저장에 실패하면 — 화면에 알린다 */
+export function onPersistError(fn) { onError = fn; }
 
 /** 저장 용량 상황 — 설정 화면에서 보여 준다 */
 export function usage() {

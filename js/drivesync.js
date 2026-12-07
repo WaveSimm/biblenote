@@ -338,5 +338,6 @@ export function initDriveSync(h) {
 
   paint();
   if (state.on && cachedToken()) sync();
-  return { needsTap: !!(state.on && state.dirty && !cachedToken()) };
+  const staleDays = state.on && state.last && !cachedToken() ? Math.floor((Date.now() - state.last) / 86400000) : 0;
+  return { needsTap: !!(state.on && state.dirty && !cachedToken()), staleDays };
 }
